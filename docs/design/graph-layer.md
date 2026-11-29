@@ -414,7 +414,7 @@ Simplify VCS-related nodes/edges for Hermes-native topologies:
 
 ### 10.1 Mid-flight recovery and rollback
 
-A graph run is durable Kanban state (plus optional in-process receipts for embedded Electrum). Recovery reuses Kanban reclaim / failure_limit; rollback is **compensate nodes + workspace isolation**, not distributed transactions.
+A graph run is durable Kanban state (plus node receipts; optional in-process LM Studio batch still writes the same receipt schema). Recovery reuses Kanban reclaim / failure_limit; rollback is **compensate nodes + workspace isolation**, not distributed transactions.
 
 | Event | Behavior |
 |-------|----------|
@@ -493,7 +493,7 @@ GoalManager / `GoalContract` / `judge_goal` live in `hermes-agent` (`hermes_cli/
 |---------|-------------|-------------|
 | Shape | Single session, linear continue loop | Multi-node DAG (fan-out, join, handoff) |
 | Stop rules | GoalManager verdict + shell gate + contract | `policy_gate` + `verifier` + budgets + terminals |
-| Durability | Ralph run dir + SessionDB goal meta | Kanban tasks/links/events (+ embedded receipts) |
+| Durability | Ralph run dir + SessionDB goal meta | Kanban tasks/links/events (+ node receipts) |
 | Fan-out | Optional serial subagents (`parallel=1` shadow); not a board | First-class fan-out / join on Kanban |
 | Judge | Must use `judge_goal` | Must **not** invent a second judge |
 | Relation to kanban | Explicitly **not** kanban | Extends Kanban |
@@ -607,7 +607,7 @@ This section stress-tests forward-looking bets against real Hermes behavior (pro
 
 - Host-wide **graph run concurrency** cap (not only per-run branch cap).
 - **Token/time budget** per graph run recorded on the root task; dispatcher refuses spawn when exceeded.
-- Embedded Electrum runner must honor the same wall budget even without Kanban workers.
+- Electrum oneshot/Kanban nodes (and any optional in-process LM Studio batch) must honor the same wall budget.
 - Improve runs: stricter caps than product topologies (small max nodes, no nested improve).
 
 **Verdict: keep.** Autonomy-first without these bounds is unsafe on a local host. Treat missing caps as a **POC blocker** for M3+ dispatch and M6a, not a post-hoc nice-to-have.
