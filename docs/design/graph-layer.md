@@ -523,7 +523,7 @@ This section stress-tests forward-looking bets against real Hermes behavior (pro
 - **Electrum hot path / `no_agent` cron.** EOD head/reviews call LM Studio in-process to avoid gateway contention (`eod_loop`); `electrum_eod_loop.py` is a `no_agent` cron wrapper around `run_day`. A mandatory Kanban-backed graph for every review node would regress latency and couple market-hours jobs to dispatcher health. Embedded runner (open Q1 / M2) exists precisely because of this.
 - **Isolation.** Profiles, shadow `HERMES_HOME`, and Electrum’s local DB lease are load-bearing. A universal “everything is a graph run” slogan invites shared-board coupling where islands were intentional.
 
-**Verdict: narrow.** Keep the graph as the **shared runtime for durable multi-step coordination** (Electrum EOD topology, Swarm, cron-enqueued multi-node jobs, optional chat escalation). **Drop** the implication that Ralph default loops, interactive single turns, in-process `delegate_task`, and single-script `no_agent` jobs must become topology loaders. §7 title/body updated accordingly. M13 “wrap any job as one-node graph” stays **optional opt-in telemetry**, never default.
+**Verdict: narrow.** Keep the graph as the **shared runtime for durable multi-step coordination** (Electrum EOD topology, Swarm, cron-enqueued multi-node jobs, chat/Ralph when explicitly escalated). Interactive chat, Ralph / GoalManager default loops, in-process `delegate_task`, and single-script `no_agent` jobs stay **off-graph by default**; they **may opt in** (e.g. `hermes graph start`, Ralph `--topology`, escalate-to-graph from chat) when durability, joins, or policy receipts are needed. **Drop** any mandate that those surfaces always become topology loaders. M13 one-node wrap stays **optional opt-in telemetry**, never default.
 
 ---
 
@@ -552,7 +552,7 @@ This section stress-tests forward-looking bets against real Hermes behavior (pro
 4. **Depth budget + cooldown:** nested `improve_v1` default deny; max N adopts per wall clock; optional “require metric non-regression vs pinned baseline.”
 5. **No self-authored waiver:** policy packs may tighten rules; they may not remove mandatory verifier/jail nodes from templates that declare them.
 
-**Verdict: narrow.** Keep self-improvement as an **optional, tightly gated** template (`improve_v1`), not a standing always-on loop. Drop any reading that the POC *requires* autonomous adopt of production Electrum or kernel code. Prefer prompt/topology tweaks under allowlist before policy-pack edits; policy-pack edits that only tighten are OK, loosening requires a higher gate (or Cursor PR).
+**Verdict: narrow.** Keep self-improvement as an **optional, tightly gated** template (`improve_v1`), not a standing always-on loop. It **must not** adopt changes that touch the EOD jail / forbid lists, verifier or `policy_gate` implementations, or Electrum forecast SoT (`derive_action`, packet schemas under `quant/`). Prefer prompt/topology tweaks under allowlist; policy packs may only tighten (never loosen or disable gates) without a higher gate or Cursor PR. Drop any reading that the POC *requires* autonomous adopt of production Electrum or kernel code.
 
 ---
 
@@ -617,32 +617,36 @@ This section stress-tests forward-looking bets against real Hermes behavior (pro
 
 ---
 
-### 12.6 Local Hermes commits vs Cursor-driven GitHub PRs on `main`
+### 12.6 Two-lane authorship (design fact, not an open question)
 
-**Tension:** §9 says Hermes commits locally without PRs; this design doc itself lands via Cursor cloud + PR on `hermes-agent`.
+**Fact — not a bet to challenge:** Hermes and Cursor are different execution/authorship lanes. Graph design and agent context must treat this as settled (see also §9).
 
-**Coexistence rules**
+| Lane | Execution | How code lands | PR / branch ceremony |
+|------|-----------|----------------|----------------------|
+| **Hermes** | **Local only** on the user host (`HERMES_HOME`, local gateway/cron, local models) | Edit → **direct local `git commit`** (optional push to update remote SoT) | **None required** for Hermes-native work |
+| **Cursor** | **Cloud and/or local**; works in GitHub layers | Feature branch → push → **GitHub PR** → merge | **Required** for shared-repo authorship (this design doc’s lane) |
+| **GitHub `main`** | Not a runtime | Source of truth Hermes **pulls** before local work | Merge target for Cursor; optional fast-forward from Hermes operator push |
 
-| Lane | Who | How `main` moves | Conflict avoidance |
-|------|-----|------------------|--------------------|
-| **Hermes-native** | Local Hermes/Electrum agents | Local commit (optional push); allowlisted paths | Advisory lock / worktree per run (§10.2); `git pull --rebase` before substantive work |
-| **Cursor-driven** | Cursor cloud/local coding agents | Feature branch → PR → merge | Do not push directly to `main` from Cursor for shared repos; PR is the review surface |
-| **Remote SoT** | GitHub `main` | Merge (Cursor) or fast-forward push (Hermes operator) | Hermes pulls before run; if push rejected, rebase/retry — never force-push shared `main` |
+Operational notes (still fact, not scrutiny):
 
-**Verdict: keep (clarified).** Not a contradiction: **two authorship lanes, one SoT.** Graph VCS edges stay simple for Hermes (`local_commit`); `open_pr` nodes are Cursor/collaboration topologies only (§9.4). Kernel/doc changes like this file use the Cursor PR lane; Electrum day artifacts and allowlisted local improves use the Hermes lane.
+- Graph VCS edges for Hermes-native topologies use `local_commit` / verify / `policy_gate` — **no** mandatory `open_pr` / `create_branch` (§9.4).
+- `open_pr` nodes exist only for Cursor-driven or explicitly collaborative topologies.
+- Concurrent writers on one checkout use advisory locks / worktrees (§10.2); Hermes pulls before substantive work; never force-push shared `main`.
+
+**Verdict: keep as axiom.** Do not re-litigate “should Hermes use PRs?” in later design passes — the answer is no for Hermes-native execution; Cursor straddles cloud + GitHub PRs.
 
 ---
 
 ### 12.7 Scrutiny summary
 
-| Bet | Verdict | One-line rationale |
-|-----|---------|-------------------|
-| Universal runtime for *all* agent processing | **Narrow** | Graph for durable multi-step coordination only; chat, Ralph default, in-process delegate, hot `no_agent` stay off-graph unless opted in |
-| Self-improvement via graph | **Narrow** | Optional `improve_v1` with immutable control cores + allowlists; not always-on; no SoT/kernel silent rewrite |
+| Item | Verdict | One-line rationale |
+|------|---------|-------------------|
+| Universal runtime for *all* agent processing | **Narrow** | Durable multi-step only; chat / Ralph default / in-process `delegate_task` / hot `no_agent` off-graph by default, **opt-in** when needed |
+| Self-improvement via graph | **Narrow** | Optional gated `improve_v1`; **cannot** touch jail or Electrum SoT; not always-on |
 | Security of self-modifying topologies | **Keep (mandatory gates)** | Jail-like static deny + independent verifier + template integrity; else drop M6a |
 | Resource/cost bounds | **Keep** | POC blocker without wall/branch/host caps analogous to Kanban/`delegate_task` limits |
 | Observability of autonomous runs | **Keep** | Receipts + `task_events` by `graph_run_id`; blocker for Electrum cutover |
-| Hermes local commit vs Cursor PR | **Keep** | Two lanes, one GitHub SoT; matches §9 |
+| Hermes local vs Cursor PR | **Keep as fact** | Hermes = local-only + direct commits; Cursor = cloud/GitHub PR lane; one remote SoT |
 
 ---
 
