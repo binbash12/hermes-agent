@@ -3,7 +3,7 @@
 **Status:** draft  
 **Date:** 2026-11-29  
 **Repo:** design lives in `hermes-agent` docs; **implementation is a plugin and/or dot-hermes library**, not a fork of Kanban internals. Consumers such as Electrum live in `~/.hermes` (dot-hermes).  
-**Related code today (public substrate):** Kanban CLI/tools (`hermes kanban create` / `kanban_*` tools, `task_events`, `kanban_request_review`), dispatcher claim/reclaim, Swarm v1 as a reference shape, `tools/delegate_tool.py`, turn loop, `hermes_cli/goals.py`. **Precedent:** Ralph (`~/.hermes/lib/ralph_loop.py`) — custom agent logic beside Hermes without forking core. **Peer graph runtime:** jacobhausler `hermes-workflows` catalog plugin (§13) — coexist, do not merge engines.
+**Related code today (public substrate):** Kanban CLI/tools (`hermes kanban create` / `kanban_*` tools, `task_events`, `kanban_request_review`), dispatcher claim/reclaim, Swarm v1 as a reference shape, `tools/delegate_tool.py`, turn loop, `hermes_cli/goals.py`. **Precedent:** Ralph (`~/.hermes/lib/ralph_loop.py`) — custom agent logic beside Hermes without forking core. **Peer graph runtime:** jacobhausler `hermes-workflows` catalog plugin (§13) — coexist, do not merge engines. **Semantic memory (§14):** required architecture pillar via `MemoryProvider` (Cognee, RelateDB, …) — cross-run knowledge; not the coordination SoT.
 
 **Ultimate aim (see §7, narrowed in §12):** the graph layer becomes the shared coordination runtime for *durable multi-step* Hermes agent processing — Electrum topologies, optional Ralph bridge, cron-enqueued multi-node jobs, durable fan-out, Swarm, and interactive escalation — not a mandate that every chat turn or quiet goal loop become a board card.
 
@@ -20,6 +20,7 @@
 5. **Ownership:** the **plugin / dot-hermes library** owns the topology registry, edge vocabulary, run identity, and `create_graph_run`. Domain topologies (e.g. Electrum EOD) live in dot-hermes. Needs beyond Kanban’s public surface are **worked around in the plugin** or **pushed upstream** as additive public APIs — never silent core forks. Ralph in dot-hermes is the precedent for custom agent logic alongside Hermes without forking core.
 6. **Autonomy-first POC.** Proof-of-concept workloads run **fully autonomously** — no human-in-the-loop approval nodes in the development loop. Control is policy gates + verifier nodes (§8).
 7. **Self-improvement through the graph.** The system can **propose, test, and adopt** improvements to its own topologies, prompts, and policies as graph runs governed by policy gates (§8). Human involvement is reserved for **post-POC production hardening**, not day-to-day POC iteration.
+8. **Semantic memory as a required pillar (§14).** Cross-run knowledge recall via a configured `MemoryProvider` (e.g. Cognee, RelateDB) is part of the architecture alongside Kanban and the workflows ledger — three durable stores, three jobs. Coordination still does **not** live in a GraphDB.
 
 ### Non-goals
 
@@ -29,6 +30,7 @@
 4. **Not a LangGraph / Temporal reimplementation.** Prefer Kanban’s process-per-worker model and existing review surfaces over importing a foreign orchestrator. Do **not** merge with or replace the dispatcher by jacobhausler `hermes-workflows` `wf.py` either (§13) — coexist or optional backend flag only.
 5. **Not mid-conversation toolset / system-prompt mutation.** Graph steps are separate sessions / workers (Kanban or cron) so prompt-caching invariants on a single turn loop remain intact.
 6. **Not a hermes-agent core patch series.** No private edits to `kanban_db_graph` / `kanban_swarm` / dispatcher as the delivery vehicle.
+7. **Not a GraphDB for task/workflow coordination.** Hermes has no native Neo4j/ArangoDB/Dgraph store for boards or run ledgers; graph engines used by **required** semantic-memory providers (§14) store **knowledge**, not Kanban/workflow SoT.
 
 ---
 
@@ -717,11 +719,74 @@ Borrow these **laws** even while the Kanban substrate stays:
 
 ---
 
+## 14. Semantic memory layer (required architecture pillar)
+
+**Status:** **required** for the graph-layer architecture — not an optional bolt-on. Graph runs that skip a configured semantic-memory provider fail the design’s cross-run recall contract (Electrum day-over-day narrative, improve_v1 proposals, operator prefs, resume without re-deriving world knowledge from the board alone).
+
+### Three durable stores, three jobs (all core)
+
+| Store | Job | Typical location |
+|-------|-----|------------------|
+| **Kanban board** | Durable task coordination — create/claim/links/events/review | SQLite `kanban.db` |
+| **Workflows ledger** (peer) | Ad-hoc DAG run history, efp receipts, events | `~/.hermes/workflows/<run-id>/` (§13) |
+| **Semantic memory** | Cross-run / cross-session **knowledge** recall — facts, entities, provenance | `MemoryProvider` backends (Cognee, RelateDB, …) |
+
+All three are **core to the architecture**. Do **not** collapse them: board rows are not a knowledge graph; memory graphs are not a task dispatcher; workflow run dirs are not a substitute for either. Kanban + receipts remain coordination/audit SoT; semantic memory remains knowledge SoT.
+
+### No native GraphDB for coordination (still true)
+
+Research fact (2026-11): Hermes core has **no** Neo4j / ArangoDB / Dgraph used for tasks or workflow ledgers. Catalog plugins that use graph engines (RelateDB, Cognee’s Ladybug/Neo4j backends, …) do so as **`MemoryProvider` knowledge stores**. The graph layer **must** integrate such a provider for semantic memory; it **must not** relocate Kanban/workflow SoT into that GraphDB.
+
+### Required provider integration
+
+A production graph-layer deployment **configures** a Hermes `MemoryProvider` — typically **Cognee** or **relatedb-memory** (RelateDB / embedded openCypher), or an equivalent that meets the same contract:
+
+- `memory.provider` set (one external provider at a time beside built-in `MEMORY.md` / `USER.md`).
+- **`memory` toolset enabled** on every graph specialist / oneshot session so recall tools are on the surface.
+- Provider stores graph-shaped **knowledge** for cross-run recall — orthogonal to `create_graph_run` and dispatcher claim.
+
+Choosing *which* catalog provider is an ops decision; **having one active** is a design requirement.
+
+### Retrieval pattern (required behavior)
+
+| Path | When | Requirement |
+|------|------|-------------|
+| **Prefetch** | Once at **turn start** (before the tool loop); skipped for trivial prompts | Inject a **small relevant slice** into the user-message API copy — never a mid-prompt system rewrite |
+| **On-demand recall tools** | Mid-turn, when the model calls provider tools (`cognee_recall`, `relatedb_recall`, …) | Specialists **must** be able to pull historical / targeted knowledge during the tool loop without bloating every prefetch |
+| **Built-in `memory` tool** | Curated MEMORY.md/USER.md writes | Frozen system-prompt snapshot for the session (prefix cache); live state via tool responses |
+
+Aligns with prompt-caching law (§1 / §7.3): automatic context is turn-bound injection; deep recall is **tool I/O**.
+
+### Who must get mid-turn recall
+
+| Worker shape | Prefetch + provider recall tools |
+|--------------|----------------------------------|
+| Graph / Kanban **profile** workers, cron agent jobs | **Required** — `memory.provider` + `memory` toolset on |
+| **hermes-workflows oneshots** and graph-layer oneshot-per-node specialists | **Required** — same as primary for that profile; oneshot does **not** strip `memory` by default; node `-t` toolsets **must not** drop `memory` |
+| **`delegate_task` leaf** children | **Excluded** — leaf subagents lose the `memory` toolset; host skips provider prefetch/sync for `agent_context="subagent"`. Memory-aware graph nodes **must** use oneshot/profile workers, not leaf `delegate_task` |
+
+### Fingerprint-style memory injection (required; borrow §13 `efp` spirit)
+
+Across resume / amend / re-drive, injected memory **must** follow efp-style discipline:
+
+- **Only re-inject what changed** (or what the current node’s query still needs) since the last receipt for this `graph_run_id` / topology version.
+- Prefetch budgets stay small; deeper history goes through **on-demand** recall tools, not ever-growing turn-start blocks.
+- Do not dump full provider graphs into every specialist prompt.
+
+### Design stance
+
+Semantic memory is a **required pillar** of the three-store architecture. POC shadow may start with a minimal provider config, but Electrum cutover and any topology that claims cross-run knowledge **fails design review** without an active `MemoryProvider` and memory-enabled oneshot/profile workers.
+
+---
+
 ## References (in-tree)
 
 - `cron/AGENTS.md` — kanban dispatcher + isolation invariants  
 - `agent/AGENTS.md` — turn loop / prompt-caching  
+- `agent/memory_provider.py` / `agent/memory_manager.py` — `MemoryProvider` prefetch + tool injection  
 - `website/docs/user-guide/features/kanban.md` — multi-agent board  
+- `website/docs/user-guide/features/memory-providers.md` — external memory plugins  
+- `website/docs/developer-guide/memory-provider-plugin.md` — prefetch vs tools; subagent scope  
 - `hermes_cli/kanban_db_graph.py` — decompose / cycle check (**reference shape only** — do not patch for graph delivery)  
 - `hermes_cli/kanban_swarm.py` — Swarm v1 topology helper (**reference shape only**)  
 - `hermes_cli/kanban_workflow.py` — column / manual move matrix  
@@ -734,3 +799,4 @@ Borrow these **laws** even while the Kanban substrate stays:
 - `~/.hermes/ralph/README.md` — Ralph charter and GoalContract population  
 - `~/.hermes/lib/ralph_goal_rpc.py` — production GoalManager RPC for Ralph  
 - [jacobhausler/hermes-workflows](https://github.com/jacobhausler/hermes-workflows) — catalog plugin peer runner (§13); `~/.hermes/workflows/`, `wf.py`, `efp` resume  
+- [cognee](https://hermes-agent.nousresearch.com/marketplace/cognee) / [relatedb-memory](https://hermes-agent.nousresearch.com/marketplace/relatedb-memory) — required-class semantic memory providers (§14)  
