@@ -5,7 +5,7 @@
 **Repo:** `hermes-agent` (runtime). Consumers such as Electrum live in `~/.hermes` (dot-hermes).  
 **Related code today:** `hermes_cli/kanban*.py` (esp. `kanban_db_graph.py`, `kanban_swarm.py`, `kanban_workflow.py`), `tools/kanban_tools.py`, `tools/delegate_tool.py`, `agent/conversation_loop.py` + `agent/turn_*.py`, `hermes_cli/goals.py`, gateway approval / kanban dispatcher paths.
 
-**Ultimate aim (see §7):** the graph layer becomes the shared coordination runtime for *all* multi-step Hermes agent processing — Electrum, Ralph/goals, cron, durable fan-out, Swarm, and interactive escalation — not only the Electrum EOD sketch in §5–§6.
+**Ultimate aim (see §7, narrowed in §12):** the graph layer becomes the shared coordination runtime for *durable multi-step* Hermes agent processing — Electrum topologies, optional Ralph bridge, cron-enqueued multi-node jobs, durable fan-out, Swarm, and interactive escalation — not a mandate that every chat turn or quiet goal loop become a board card.
 
 ---
 
@@ -214,11 +214,13 @@ Dot-hermes depends on a hermes-agent build that exports the graph/kanban APIs; p
 
 ---
 
-## 7. Ultimate vision — graph as the universal coordination runtime
+## 7. Ultimate vision — graph as the shared multi-step coordination runtime
 
-**One mental model:** every Hermes workload that coordinates work across steps, specialists, approvals, or durable handoffs runs as a **declared topology on the same graph runtime**. The graph layer is not an Electrum feature and not a Kanban-only convenience — it becomes the **base for all agent processing** that needs multi-step coordination. Product loops (Electrum), goal loops (Ralph / GoalManager), cron fires, ad-hoc tasks, durable fan-out that today wants `delegate_task`, Swarm templates, and interactive chat when the user starts structured multi-agent work all become **thin topology loaders** (or single-node degenerate graphs) over that runtime.
+**One mental model (narrowed by §12):** every Hermes workload that needs **durable multi-step coordination** (joins, typed handoffs, budgets, resume across process death) runs as a **declared topology on the same graph runtime**. The graph is not an Electrum feature and not a Kanban-only convenience — it is the shared spine for that *class* of work. It is **not** a mandate that every agent turn, quiet Ralph loop, in-process `delegate_task`, or `no_agent` one-liner become a board card (see §12.1).
 
-The nesting from §2 still holds. What changes is **coverage**: instead of each surface inventing its own orchestration story, they all emit or load a topology and let the graph + Kanban kernel + harness own joins, budgets, approvals, resume, and observability.
+Product loops that are multi-step (Electrum EOD), durable fan-out that outlives a process, Swarm templates, and interactive chat *when the user escalates to structured multi-agent work* become **thin topology loaders** (or single-node graphs when durability/policy is requested). Single-turn chat, GoalManager/Ralph default loops, and hot in-process paths stay **off-graph or embedded** unless opted in.
+
+The nesting from §2 still holds. What changes is **coverage for multi-step coordination**: instead of each durable surface inventing its own orchestration story, those surfaces emit or load a topology and let the graph + Kanban kernel + harness own joins, budgets, gates, resume, and observability.
 
 ```
 Workload entry (chat / cron / Ralph / Electrum / CLI / skill)
@@ -260,7 +262,7 @@ M0–M5 (§6) remain the Electrum-first spine. The phases below **depend on M1**
 | **M10 — Interactive escalation (still autonomous POC)** | Chat/desktop can start or attach to a graph run without leaving the surface; dashboard graph-run filter; **no human approval required to run POC topologies** | M6 | Medium — UX and prompt-injection ownership gates; open Q3 is post-POC only |
 | **M11 — Electrum non-EOD topologies** | Sweep companion, focus, other Electrum crons as named topologies in dot-hermes | M5 or M2+M6 | Low–medium — domain only; pin hermes-agent API version; local execution (§9) |
 | **M12 — Default for new multi-step work** | Contribution rubric / docs: new multi-step coordination lands as a topology, not a bespoke loop; autonomy-first unless marked post-POC | M6–M9 + M6a proven | Process risk — enforce in review, not a flag day |
-| **M13 — Degenerate / universal entry (optional end state)** | Shared entrypoint that wraps any agent job as at least a one-node graph for unified receipts/telemetry when opted in via config | M12 | Higher — only after receipts format (open Q6) is stable; never break single-turn chat caching |
+| **M13 — Degenerate / universal entry (optional end state)** | Opt-in entrypoint that wraps a job as a one-node graph for unified receipts/telemetry — **never default** for chat/Ralph/`delegate_task` (§12.1) | M12 | Higher — only after receipts format (open Q6) is stable; never break single-turn chat caching |
 | **M14 — Post-POC human approval (optional hardening)** | Re-introduce human `approval` nodes / gateway approval UX for production-hardened topologies only | M12; open Q3 | Explicitly **out of POC development loop**; does not replace policy/verifier |
 
 **Sequencing note:** Do **not** make Ralph or interactive chat require graphs before Electrum shadow (M2) and the registry (M6) exist. Do **not** block POC on human approval UX. Universal base is earned by proving one autonomous topology family end-to-end, then templatizing; self-improvement (M6a) lands once registry + verifier receipts exist.
@@ -496,6 +498,151 @@ Overlap is real at the abstract level (“run agents until a stop condition with
 4. **Never:** move `judge_goal` into graph node prose; never make Ralph the Kanban dispatcher.
 
 **POC sequencing:** Electrum graph (M0–M5) and registry (M6) before any Ralph bridge. Do not block autonomy-first Electrum POC on Ralph.
+
+---
+
+## 12. First-Principles Scrutiny
+
+This section stress-tests forward-looking bets against real Hermes behavior (prompt-caching, Kanban reclaim/`failure_limit`, Electrum EOD jail, `delegate_task` caps, Ralph’s “not kanban” charter). Verdicts: **keep**, **narrow**, or **drop**.
+
+### 12.1 Universal-runtime vision — must *everything* go through the graph?
+
+**Claim under scrutiny (§7 original wording):** the graph becomes the base for *all* agent processing (Electrum, Ralph, cron, `delegate_task`, chat).
+
+**Case for a shared graph spine**
+
+- Durable multi-agent work already converges on Kanban: dispatcher reclaim, `failure_limit`, worktrees, `task_events`, Swarm’s fixed planning→workers→verifier→synthesizer shape (`hermes_cli/kanban_swarm.py`). Re-implementing joins per product loop duplicates bugs.
+- Electrum EOD is already a latent DAG (head → reviews → join → drafts → jail) in `~/.hermes/quant/tools/eod_loop/`; naming it as a topology reduces “linear script vs board” divergence when drafts need restart-safe workers.
+- Cron agent jobs that create multi-step work and gateway `/kanban` flows already need the same observe/resume story (`cron/AGENTS.md`, kanban dashboard tails `task_events`).
+
+**Case against forcing all workloads through a graph**
+
+- **Prompt-caching / single-turn chat.** Root and `agent/AGENTS.md` invariants: system prompt byte-stable for a conversation; only compression mutates context. Forcing every chat message onto a Kanban card would spawn sessions, break interactive latency, and fight the caching model. Degenerate one-node graphs are ceremony without benefit for `hermes chat` / TUI turns.
+- **In-process `delegate_task`.** `tools/delegate_tool.py` is process-local, capped by `delegation.max_concurrent_children` / `oneshot_max_children`, joined inside the parent turn. It is the right tool for short fan-out; it is explicitly **not** restart-safe durable state. Migrating *all* delegate usage to graph fan-out would add gateway/dispatcher latency and board churn for work that must finish inside one turn.
+- **Ralph / GoalManager.** `ralph_loop` + `hermes_cli/goals.py` are a single-session continue/done/blocked/budget loop with Hermes-owned `judge_goal`. README: **Not kanban.** Routing every overnight goal through graph create + dispatcher contradicts §11 and adds failure modes (board empty without gateway tick) Ralph deliberately avoids.
+- **Electrum hot path / `no_agent` cron.** EOD head/reviews call LM Studio in-process to avoid gateway contention (`eod_loop`); `electrum_eod_loop.py` is a `no_agent` cron wrapper around `run_day`. A mandatory Kanban-backed graph for every review node would regress latency and couple market-hours jobs to dispatcher health. Embedded runner (open Q1 / M2) exists precisely because of this.
+- **Isolation.** Profiles, shadow `HERMES_HOME`, and Electrum’s local DB lease are load-bearing. A universal “everything is a graph run” slogan invites shared-board coupling where islands were intentional.
+
+**Verdict: narrow.** Keep the graph as the **shared runtime for durable multi-step coordination** (Electrum EOD topology, Swarm, cron-enqueued multi-node jobs, optional chat escalation). **Drop** the implication that Ralph default loops, interactive single turns, in-process `delegate_task`, and single-script `no_agent` jobs must become topology loaders. §7 title/body updated accordingly. M13 “wrap any job as one-node graph” stays **optional opt-in telemetry**, never default.
+
+---
+
+### 12.2 Self-improvement loop — runaway, oscillation, guardrail erosion
+
+**Claim under scrutiny (§8 / M6a):** the system proposes, tests, and adopts improvements to topologies, prompts, and policies through the graph itself.
+
+**Failure modes**
+
+- **Runaway recursion:** improve run enqueues another improve run → unbounded depth (mitigated in §10.4 with default depth 0).
+- **Oscillation:** adopt A → metrics dip → adopt ¬A → repeat; no eval freeze window.
+- **Guardrail erosion:** a “successful” improve deletes or softens `policy_gate` / verifier / Electrum jail rules so future runs pass more easily — classic Goodhart on the gate itself.
+- **SoT corruption:** autonomous adopt rewrites `derive_action` / forecast SoT under `~/.hermes/quant/` (explicit non-goal §1).
+
+**What existing mechanisms already teach us**
+
+- EOD jail (`check_worktree_diff` in `eod_loop/drafts.py`) is a **deterministic path allow/deny** over `git status --porcelain`: forbid lists, symlink escape, and “main checkout got dirty” → `JailVerdict` blocks the draft. It does **not** ask the drafting model whether the change was OK. Self-modification must be governed the same way: **policy outside the proposing model**.
+- Kanban `failure_limit` and reclaim bound retries; they do not bound *semantic* self-edit of the rules engine.
+- Ralph refuses custom judges on purpose — same instinct: do not let the worker redefine the scorekeeper.
+
+**Policy gates that are actually sufficient (minimum bar)**
+
+1. **Immutable control cores:** diffs that touch jail helpers, `policy_gate` implementations, forbid lists, verifier binaries/scripts, or “disable gate” flags → **hard deny** (not overridable by the improve topology’s own policy pack).
+2. **Allowlisted adopt paths only:** e.g. topology JSON under a registry dir, prompt/skill text under named prefixes — never Electrum SoT, never `hermes-agent` kernel without Cursor/PR path (§12.6).
+3. **External verifier must pass on a frozen candidate:** tests / schema / jail porcelain / eval harness against the candidate worktree; receipts hashed (§3 / §8).
+4. **Depth budget + cooldown:** nested `improve_v1` default deny; max N adopts per wall clock; optional “require metric non-regression vs pinned baseline.”
+5. **No self-authored waiver:** policy packs may tighten rules; they may not remove mandatory verifier/jail nodes from templates that declare them.
+
+**Verdict: narrow.** Keep self-improvement as an **optional, tightly gated** template (`improve_v1`), not a standing always-on loop. Drop any reading that the POC *requires* autonomous adopt of production Electrum or kernel code. Prefer prompt/topology tweaks under allowlist before policy-pack edits; policy-pack edits that only tighten are OK, loosening requires a higher gate (or Cursor PR).
+
+---
+
+### 12.3 Security review of self-modifying topologies
+
+**Question:** how do we stop an improve run from weakening the EOD jail (or equivalent) before adopt?
+
+**Required controls (design law, not aspirational)**
+
+| Layer | Mechanism |
+|-------|-----------|
+| **Static diff policy** | `policy_gate` runs path/content rules on the candidate diff *before* adopt — mirror `_is_forbidden` / jail path classes; deny touches to `drafts.py` jail, cron admissions, SoT, secrets. |
+| **Independent verifier** | Separate node (no shared prompt with proposer) re-runs jail porcelain + unit tests on the candidate; must emit pass receipt. |
+| **Template integrity** | Registry refuses to publish a topology version that omits required verifier/`policy_gate` nodes for templates marked `requires_gates=true` (EOD). |
+| **Dual-lane publish** | Hermes-native adopt = local allowlisted files only (§9.4). Changes to `hermes-agent` kernel or shared jail semantics land via **Cursor PR review**, not silent local main commits from an improve agent. |
+| **Audit** | Adopt writes immutable receipt: diff hash, policy rule ids, verifier ids, pinned parent `topology_version`. |
+
+**Verdict: keep (as mandatory constraints on M6a).** Without the static deny-list + template integrity check, self-improvement is **drop**. Security review is not a human HITL node in POC; it is **deterministic policy + verifier**, with Cursor PR as the human review path when the diff escapes the Hermes allowlist.
+
+---
+
+### 12.4 Resource and cost bounds for autonomous runs
+
+**Risk:** fan-out specialists × retries × LM Studio parallel slots × local CPU → host melt / empty board backlog / runaway tokens.
+
+**Existing Hermes bounds to reuse**
+
+- Kanban: `failure_limit`, claim reclaim, per-task worktrees (`hermes_cli/kanban_db*.py`).
+- Delegation: `max_concurrent_children`, `oneshot_max_children`, spawn depth (`tools/delegate_tool.py`).
+- Graph doc already: per-graph wall budget + max concurrent branches (§4); Electrum DB/day lease (§10.2).
+- Ralph: `--max-turns` judge budget + run lock.
+
+**Gaps to close in implementation**
+
+- Host-wide **graph run concurrency** cap (not only per-run branch cap).
+- **Token/time budget** per graph run recorded on the root task; dispatcher refuses spawn when exceeded.
+- Embedded Electrum runner must honor the same wall budget even without Kanban workers.
+- Improve runs: stricter caps than product topologies (small max nodes, no nested improve).
+
+**Verdict: keep.** Autonomy-first without these bounds is unsafe on a local host. Treat missing caps as a **POC blocker** for M3+ dispatch and M6a, not a post-hoc nice-to-have.
+
+---
+
+### 12.5 Observability and debuggability after the fact
+
+**Need:** when an autonomous graph misbehaves, a human must reconstruct *what ran* without re-asking the model.
+
+**Reuse**
+
+- Append-only `task_events`, `hermes kanban tail` / `watch` / `log`, dashboard WebSocket (`website/docs/user-guide/features/kanban.md`).
+- Graph run id filter (§4); pinned `topology_version` on receipts (§10.3).
+- Electrum day artifacts / `report.json`; Ralph `meta.json` + `decisions.jsonl` as patterns for mirrors.
+
+**Requirements**
+
+- Every node completion writes a **receipt** (inputs hash, outputs ref, policy/verifier verdict, timestamps).
+- Embedded runners write the same receipt schema to disk even when not on Kanban.
+- Cancel/compensate events are first-class in `task_events`.
+- “Explain this run” = export receipt bundle + event slice by `graph_run_id` — no reliance on chat transcript alone.
+
+**Verdict: keep.** Non-negotiable for autonomy-first; if receipts are missing, do not cut over Electrum from shadow (M2→M5).
+
+---
+
+### 12.6 Local Hermes commits vs Cursor-driven GitHub PRs on `main`
+
+**Tension:** §9 says Hermes commits locally without PRs; this design doc itself lands via Cursor cloud + PR on `hermes-agent`.
+
+**Coexistence rules**
+
+| Lane | Who | How `main` moves | Conflict avoidance |
+|------|-----|------------------|--------------------|
+| **Hermes-native** | Local Hermes/Electrum agents | Local commit (optional push); allowlisted paths | Advisory lock / worktree per run (§10.2); `git pull --rebase` before substantive work |
+| **Cursor-driven** | Cursor cloud/local coding agents | Feature branch → PR → merge | Do not push directly to `main` from Cursor for shared repos; PR is the review surface |
+| **Remote SoT** | GitHub `main` | Merge (Cursor) or fast-forward push (Hermes operator) | Hermes pulls before run; if push rejected, rebase/retry — never force-push shared `main` |
+
+**Verdict: keep (clarified).** Not a contradiction: **two authorship lanes, one SoT.** Graph VCS edges stay simple for Hermes (`local_commit`); `open_pr` nodes are Cursor/collaboration topologies only (§9.4). Kernel/doc changes like this file use the Cursor PR lane; Electrum day artifacts and allowlisted local improves use the Hermes lane.
+
+---
+
+### 12.7 Scrutiny summary
+
+| Bet | Verdict | One-line rationale |
+|-----|---------|-------------------|
+| Universal runtime for *all* agent processing | **Narrow** | Graph for durable multi-step coordination only; chat, Ralph default, in-process delegate, hot `no_agent` stay off-graph unless opted in |
+| Self-improvement via graph | **Narrow** | Optional `improve_v1` with immutable control cores + allowlists; not always-on; no SoT/kernel silent rewrite |
+| Security of self-modifying topologies | **Keep (mandatory gates)** | Jail-like static deny + independent verifier + template integrity; else drop M6a |
+| Resource/cost bounds | **Keep** | POC blocker without wall/branch/host caps analogous to Kanban/`delegate_task` limits |
+| Observability of autonomous runs | **Keep** | Receipts + `task_events` by `graph_run_id`; blocker for Electrum cutover |
+| Hermes local commit vs Cursor PR | **Keep** | Two lanes, one GitHub SoT; matches §9 |
 
 ---
 
