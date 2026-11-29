@@ -1,8 +1,8 @@
 # Design: Graph Layer for the Hermes Harness
 
-**Status:** draft  
+**Status:** draft — **canonical copy moved to dot-hermes**  
 **Date:** 2026-11-29  
-**Repo:** design lives in `hermes-agent` docs; **implementation is a plugin and/or dot-hermes library**, not a fork of Kanban internals. Consumers such as Electrum live in `~/.hermes` (dot-hermes).  
+**Repo:** **Canonical design SoT:** [binbash12/.hermes `docs/design/graph-layer.md`](https://github.com/binbash12/.hermes/blob/cursor/graph-layer-design-cbb9/docs/design/graph-layer.md) (PR against `.hermes`). This hermes-agent path is a **temporary mirror** kept for PR #3 history — do not treat it as authoritative going forward. **Implementation** is a **dot-hermes plugin/library** over Kanban **public APIs**, not a hermes-agent core patch.  
 **Related code today (public substrate):** Kanban CLI/tools (`hermes kanban create` / `kanban_*` tools, `task_events`, `kanban_request_review`), dispatcher claim/reclaim, Swarm v1 as a reference shape, `tools/delegate_tool.py`, turn loop, `hermes_cli/goals.py`. **Precedent:** Ralph (`~/.hermes/lib/ralph_loop.py`) — custom agent logic beside Hermes without forking core. **Peer graph runtime:** jacobhausler `hermes-workflows` catalog plugin (§13) — coexist, do not merge engines. **Semantic memory (§14):** required architecture pillar via `MemoryProvider` (Cognee, RelateDB, …) — cross-run knowledge; not the coordination SoT.
 
 **Ultimate aim (see §7, narrowed in §12):** the graph layer becomes the shared coordination runtime for *durable multi-step* Hermes agent processing — Electrum topologies, optional Ralph bridge, cron-enqueued multi-node jobs, durable fan-out, Swarm, and interactive escalation — not a mandate that every chat turn or quiet goal loop become a board card.
